@@ -1,0 +1,105 @@
+#include "FSM/CtrlFSM.h"
+#include "FSM/State_Passive.h"
+#include "FSM/State_FixStand.h"
+#include "FSM/State_RLBase.h"
+#include "State_Mimic.h"
+#include <boost/program_options.hpp>
+
+std::unique_ptr<LowCmd_t> FSMState::lowcmd = nullptr;
+std::shared_ptr<LowState_t> FSMState::lowstate = nullptr;
+std::shared_ptr<Keyboard> FSMState::keyboard = std::make_shared<Keyboard>();
+
+namespace po = boost::program_options;
+
+void init_fsm_state()
+{
+    auto lowcmd_sub = std::make_shared<unitree::robot::g1::subscription::LowCmd>();
+    usleep(0.2 * 1e6);
+    if(!lowcmd_sub->isTimeout())
+    {
+        spdlog::critical("The other process is using the lowcmd channel, please close it first.");
+        unitree::robot::go2::shutdown();
+        // exit(0);
+    }
+    FSMState::lowcmd = std::make_unique<LowCmd_t>();
+    FSMState::lowstate = std::make_shared<LowState_t>();
+    spdlog::info("Waiting for connection to robot...");
+    FSMState::lowstate->wait_for_connection();
+    spdlog::info("Connected to robot.");
+}
+
+int main(int argc, char** argv)
+{
+    // Parse command line options
+    po::options_description desc("G1-29dof Controller Options");
+    desc.add_options()
+        ("help,h", "Show help message")
+        ("network,n", po::value<std::string>()->default_value("lo"), "DDS network interface")
+        ("auto-start,a", "Automatically start RL policy without manual key press")
+        ("state,s", po::value<int>()->default_value(0), "Initial state ID (0=Passive, 2=FixStand, 3=Velocity)")
+    ;
+
+    po::variables_map vm;
+    po::store(po::parse_command_line(argc, argv, desc), vm);
+    po::notify(vm);
+
+    if (vm.count("help"))
+    {
+        std::cout << desc << std::endl;
+        return 0;
+    }
+
+    std::cout << " --- Unitree Robotics --- \n";
+    std::cout << "     G1-29dof Controller \n";
+
+    // Unitree DDS Config
+    std::string network = vm["network"].as<std::string>();
+    unitree::robot::ChannelFactory::Instance()->Init(0, network);
+
+    init_fsm_state();
+
+    FSMState::lowcmd->msg_.mode_machine() = 5; // 29dof
+    if(!FSMState::lowcmd->check_mode_machine(FSMState::lowstate)) {
+        spdlog::critical("Unmatched robot type.");
+        exit(-1);
+    }
+
+    // Initialize FSM
+    auto fsm = std::make_unique<CtrlFSM>(param::config["FSM"]);
+
+    // Determine initial state
+    bool auto_start = vm.count("auto-start") > 0;
+    int initial_state = vm["state"].as<int>();
+
+    if (auto_start)
+    {
+        // Auto mode: start directly at Velocity state (ID=3)
+        std::cout << "[Auto-Start] Automatically starting RL policy...\n";
+        std::cout << "[Auto-Start] Waiting 2 seconds for stabilization...\n";
+        sleep(2);  // Wait for robot to stabilize
+        fsm->startAtState(3);  // Velocity state ID is 3
+        std::cout << "[Auto-Start] RL policy is now running!\n";
+    }
+    else if (initial_state > 0)
+    {
+        // Start at specified state
+        std::cout << "[Manual] Starting at state ID: " << initial_state << "\n";
+        fsm->startAtState(initial_state);
+    }
+    else
+    {
+        // Default: start at Passive state
+        fsm->start();
+        std::cout << "Press [L2 + Up] to enter FixStand mode.\n";
+        std::cout << "And then press [R1 + X] to start controlling the robot.\n";
+        std::cout << "Or restart with --auto-start to skip manual steps.\n";
+    }
+
+    while (true)
+    {
+        sleep(1);
+    }
+
+    return 0;
+}
+

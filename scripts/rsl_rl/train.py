@@ -18,6 +18,7 @@ from list_envs import import_packages  # noqa: F401
 sys.path.pop(0)
 
 tasks = []
+# 收集所有以 "Unitree" 开头的任务名
 for task_spec in gym.registry.values():
     if "Unitree" in task_spec.id and "Isaac" not in task_spec.id:
         tasks.append(task_spec.id)
@@ -58,8 +59,8 @@ if args_cli.video:
 sys.argv = [sys.argv[0]] + hydra_args
 
 # launch omniverse app
-app_launcher = AppLauncher(args_cli)
-simulation_app = app_launcher.app
+app_launcher = AppLauncher(args_cli) # 启动 NVIDIA Isaac Sim
+simulation_app = app_launcher.app # 拿到仿真应用实例
 
 """Check for minimum supported RSL-RL version."""
 

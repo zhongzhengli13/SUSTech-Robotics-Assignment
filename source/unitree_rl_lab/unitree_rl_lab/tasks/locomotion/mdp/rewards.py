@@ -19,6 +19,31 @@ Joint penalties.
 """
 
 
+def base_height_l2_safe(
+    env: ManagerBasedRLEnv,
+    minimum_height: float,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+    sensor_cfg: SceneEntityCfg | None = None,
+) -> torch.Tensor:
+    """One-sided height penalty: only penalize when robot is below minimum_height.
+
+    Unlike base_height_l2 which penalizes deviation from a target in both directions,
+    this function only penalizes being too low. This is safer for rough terrain where
+    the robot may legitimately be at varying heights.
+    """
+    asset: RigidObject = env.scene[asset_cfg.name]
+    if sensor_cfg is not None:
+        from isaaclab.sensors import RayCaster
+        sensor: RayCaster = env.scene[sensor_cfg.name]
+        terrain_height = torch.mean(sensor.data.ray_hits_w[..., 2], dim=1)
+        relative_height = asset.data.root_pos_w[:, 2] - terrain_height
+    else:
+        relative_height = asset.data.root_pos_w[:, 2]
+    # Only penalize when below minimum (one-sided)
+    error = torch.clamp(minimum_height - relative_height, min=0.0)
+    return torch.square(error)
+
+
 def energy(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
     """Penalize the energy used by the robot's joints."""
     asset: Articulation = env.scene[asset_cfg.name]
